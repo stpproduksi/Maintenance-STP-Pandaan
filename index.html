@@ -31,6 +31,11 @@
   #reader{width:100%;max-width:360px;aspect-ratio:1/1;margin:8px auto 0;display:none;overflow:hidden;border-radius:12px;background:#000}
   #reader video{width:100%!important;height:100%!important;object-fit:cover}
   .hr{border-top:1px solid #eee;margin:8px 0}
+  .sp-cari{position:relative}
+  .sp-hasil{border:1px solid #ccc;border-radius:8px;background:#fff;max-height:220px;overflow-y:auto;margin-top:-6px;margin-bottom:10px;display:none}
+  .sp-hasil div{padding:9px 10px;border-bottom:1px solid #eee;cursor:pointer;font-size:14px}
+  .sp-hasil div:hover{background:#EFF6FF}
+  .sp-hasil .kosong{color:#5B6472;cursor:default}
   #login{position:fixed;inset:0;background:#F3F4F6;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;z-index:99}
   #login .logo-besar{width:180px;height:180px;border-radius:50%;background:#fff;box-shadow:0 2px 8px #0002;margin-bottom:12px}
   #login h2{font-size:18px;margin:0 0 16px;color:#1D4E89}
@@ -70,7 +75,7 @@
     <div id="reader"></div>
     <button class="btn" id="btnStopScan" style="display:none;background:#fff;color:#1D4E89;border:1px solid #1D4E89" onclick="scanStop()">Tutup Kamera</button>
     <label style="margin-top:10px">atau ketik ID mesin</label>
-    <input id="m_id" placeholder="contoh: TF08P">
+    <input id="m_id" placeholder="contoh: TF05L">
     <button class="btn" onclick="cariManual()">CARI</button>
     <button class="btn o" onclick="kosongMesin()">Kosongkan Form</button>
   </div>
@@ -119,7 +124,21 @@
 </section>
 
 <!-- WO -->
-<section id="wo" class="tab"><div id="wo_list"></div></section>
+<section id="wo" class="tab">
+  <div class="card">
+    <button class="btn o" onclick="bukaFormSparepartBaru()">+ Tambah nama sparepart baru</button>
+    <div id="spb_form" style="display:none;margin-top:8px">
+      <label>Nama sparepart</label>
+      <input id="spb_nama" placeholder="contoh: Oli Shell Tellus 32">
+      <label>Satuan</label>
+      <input id="spb_satuan" placeholder="contoh: liter, pcs, meter">
+      <button class="btn g" onclick="simpanSparepartBaru()">SIMPAN NAMA BARU</button>
+      <button class="btn o" onclick="tutupFormSparepartBaru()">Batal</button>
+      <div id="spb_msg" style="font-size:13px;margin-top:6px"></div>
+    </div>
+  </div>
+  <div id="wo_list"></div>
+</section>
 
 <!-- KPI -->
 <section id="kpi" class="tab"><div id="kpi_box"></div></section>
@@ -154,7 +173,7 @@
 
 <script>
 const API = 'https://script.google.com/macros/s/AKfycbwEWldl8dCISBOXZ0-TrKuUYEhcbVmY9fGNuAzllYTW0xu36Wg4IXvKRE2ylnlIxM0n/exec';
-let KEY = '';          // PIN yang sedang dipakai (hanya di memori, diminta setiap kali halaman dibuka)
+let KEY = '';
 let MENU_USER = [];
 
 let CHECK = [], MESIN_LIST = [], MASTER_PART = [], PILIH = '', scanner = null;
@@ -162,6 +181,7 @@ let PART_PILIH = {};
 const WOMAP = {};
 const SELESAI_TEKS = {};
 let SM_N = 0;
+let PART_MASUK = {};
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c =>
   ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
@@ -226,7 +246,6 @@ function masukPin() {
   });
 }
 
-// Sembunyikan tombol menu yang tidak diizinkan untuk PIN ini
 function terapkanMenu() {
   document.querySelectorAll('nav button[id^="nav_"]').forEach(b => {
     const m = b.id.replace('nav_', '');
@@ -386,9 +405,8 @@ async function kirimHarian() {
   };
   try {
     const r = await api('submitHarian', {}, d);
-    const nama = (MESIN_LIST.find(m => m.id_mesin === d.id_mesin) || {}).nama || d.id_mesin;
     let teks = '📋 CHECKLIST HARIAN\nTanggal: ' + d.tanggal + '\nShift: ' + d.shift +
-      '\nMesin: ' + nama + '\nOperator: ' + (d.operator || '-') + '\n';
+      '\nMesin: ' + d.id_mesin + '\nOperator: ' + (d.operator || '-') + '\n';
     items.forEach(i => { teks += '- ' + i.item + ': ' + i.hasil + (i.catatan ? ' (' + i.catatan + ')' : '') + '\n'; });
     if (r.adaNotOk) teks += '\n⚠️ Ada item Not OK, perlu laporan kerusakan.';
     hasil('h_box', teks);
@@ -434,31 +452,75 @@ async function buatPM(idMesin) {
   } catch (e) { galat('pm_box', e); }
 }
 
-/* ====== WO + SPAREPART ====== */
+/* ====== SPAREPART: KOTAK CARI (dipakai di WO) ====== */
 
-function opsiPart() {
-  return '<option value="">- pilih sparepart -</option>' +
-    MASTER_PART.map(p => '<option value="' + esc(p.kode) + '" data-nama="' + esc(p.nama) +
-      '" data-satuan="' + esc(p.satuan) + '">' + esc(p.nama) + '</option>').join('');
+// Satu kotak cari: ketik untuk memfilter daftar master, klik hasil untuk memilih
+function kotakCariPart(prefix, onPilih) {
+  return '<div class="sp-cari">' +
+    '<input id="' + prefix + '_cari" placeholder="Ketik nama sparepart..." autocomplete="off" ' +
+    'oninput="filterPart(\'' + prefix + '\')" onfocus="filterPart(\'' + prefix + '\')">' +
+    '<div id="' + prefix + '_hasil" class="sp-hasil"></div>' +
+    '</div>';
 }
+
+function filterPart(prefix) {
+  const q = normCari($(prefix + '_cari').value);
+  const box = $(prefix + '_hasil');
+  const hasil = MASTER_PART.filter(p => !q || normCari(p.nama).indexOf(q) >= 0).slice(0, 50);
+  box.innerHTML = hasil.length
+    ? hasil.map(p => '<div data-kode="' + esc(p.kode) + '" data-nama="' + esc(p.nama) +
+        '" data-satuan="' + esc(p.satuan) + '">' + esc(p.nama) + (p.satuan ? ' <span style="color:#5B6472">(' + esc(p.satuan) + ')</span>' : '') + '</div>').join('')
+    : '<div class="kosong">Tidak ada. Tambah lewat menu WO → "+ Tambah nama sparepart baru".</div>';
+  box.style.display = 'block';
+  box.querySelectorAll('div[data-nama]').forEach(el => {
+    el.onmousedown = e => e.preventDefault();
+    el.onclick = () => {
+      if (prefix.indexOf('sm_') === 0) {
+        PART_MASUK[prefix.slice(3)] = el.getAttribute('data-nama');
+        $(prefix + '_cari').value = el.getAttribute('data-nama');
+        box.style.display = 'none';
+      } else {
+        pilihPartCari(prefix, el.getAttribute('data-kode'),
+          el.getAttribute('data-nama'), el.getAttribute('data-satuan'));
+      }
+    };
+  });
+}
+
+function normCari(s) { return String(s || '').toLowerCase().replace(/\s+/g, ' ').trim(); }
+
+function tutupHasilCari(prefix) {
+  const box = $(prefix + '_hasil');
+  if (box) box.style.display = 'none';
+}
+
+// Dipanggil saat sparepart dipilih dari hasil cari di form WO
+function pilihPartCari(prefix, kode, nama, satuan) {
+  // prefix format: "pc_<idWO>_<index>"
+  const parts = prefix.split('_');
+  const id = parts[1];
+  const i = parts[2];
+  $(prefix + '_cari').value = nama;
+  tutupHasilCari(prefix);
+  PART_PILIH[id] = PART_PILIH[id] || [];
+  PART_PILIH[id][i] = { kode: kode, nama: nama };
+  $('ps_' + id + '_' + i).value = satuan || '';
+}
+
+/* ====== WO + SPAREPART ====== */
 
 function tambahBarisPart(id) {
   PART_PILIH[id] = PART_PILIH[id] || [];
   const i = PART_PILIH[id].length;
   PART_PILIH[id].push({});
+  const prefix = 'pc_' + id + '_' + i;
   $('pbox_' + id).insertAdjacentHTML('beforeend',
     '<div class="card">' +
-    '<label>Sparepart</label><select id="pk_' + id + '_' + i + '" onchange="pilihPart(\'' + id + '\',' + i + ')">' + opsiPart() + '</select>' +
+    '<label>Sparepart (ketik untuk cari)</label>' +
+    kotakCariPart(prefix) +
     '<label>Qty</label><input id="pq_' + id + '_' + i + '" type="number" min="0" step="any">' +
     '<label>Satuan</label><input id="ps_' + id + '_' + i + '" readonly>' +
     '</div>');
-}
-
-function pilihPart(id, i) {
-  const sel = $('pk_' + id + '_' + i);
-  const opt = sel.options[sel.selectedIndex];
-  $('ps_' + id + '_' + i).value = opt.getAttribute('data-satuan') || '';
-  PART_PILIH[id][i] = { kode: sel.value, nama: opt.getAttribute('data-nama') || '' };
 }
 
 async function simpanPartWO(id) {
@@ -534,7 +596,7 @@ async function loadWO() {
   await loadMasterPart();
   WO_ALL = await api('woListPart');
   WO_SHOW = WO_PER_HALAMAN;
-  $('wo_list').innerHTML = '<div id="wo_cards"></div><div id="wo_footer"></div>';
+  $('wo_list').insertAdjacentHTML('beforeend', '<div id="wo_cards"></div><div id="wo_footer"></div>');
   if (!WO_ALL.length) { $('wo_cards').innerHTML = '<div class="card">Belum ada WO.</div>'; return; }
   $('wo_cards').innerHTML = WO_ALL.slice(0, WO_SHOW).map(cardWO).join('');
   tampilFooterWO();
@@ -594,6 +656,38 @@ function kirimSelesai(id) {
   delete SELESAI_TEKS[id];
 }
 
+/* ====== TAMBAH NAMA SPAREPART BARU ====== */
+
+function bukaFormSparepartBaru() {
+  $('spb_form').style.display = 'block';
+  $('spb_nama').focus();
+}
+function tutupFormSparepartBaru() {
+  $('spb_form').style.display = 'none';
+  $('spb_nama').value = '';
+  $('spb_satuan').value = '';
+  $('spb_msg').textContent = '';
+}
+
+async function simpanSparepartBaru() {
+  const nama = $('spb_nama').value.trim();
+  const satuan = $('spb_satuan').value.trim();
+  if (!nama) { $('spb_msg').className = 'bad'; $('spb_msg').textContent = 'Nama wajib diisi'; return; }
+  $('spb_msg').className = ''; $('spb_msg').textContent = 'Menyimpan...';
+  try {
+    const r = await api('tambahSparepart', {}, { nama: nama, satuan: satuan });
+    MASTER_PART.push({ kode: r.kode, nama: r.nama, satuan: r.satuan });
+    MASTER_PART.sort((a, b) => a.nama.localeCompare(b.nama, 'id'));
+    $('spb_msg').className = 'ok';
+    $('spb_msg').textContent = '✅ Tersimpan: ' + r.nama + ' (' + r.kode + ')';
+    $('spb_nama').value = '';
+    $('spb_satuan').value = '';
+  } catch (e) {
+    $('spb_msg').className = 'bad';
+    $('spb_msg').textContent = '❌ ' + (e.message || e);
+  }
+}
+
 /* ====== KPI ====== */
 
 async function loadKPI() {
@@ -624,6 +718,12 @@ function tambahBarisMasuk() {
     '</div>');
 }
 
+function opsiPart() {
+  return '<option value="">- pilih sparepart -</option>' +
+    MASTER_PART.map(p => '<option value="' + esc(p.kode) + '" data-nama="' + esc(p.nama) +
+      '" data-satuan="' + esc(p.satuan) + '">' + esc(p.nama) + '</option>').join('');
+}
+
 function hapusBarisMasuk(i) {
   const el = $('smr_' + i);
   if (el) el.remove();
@@ -639,13 +739,12 @@ async function simpanMasuk() {
   let qtyKosong = false;
   document.querySelectorAll('#sm_items .card').forEach(card => {
     const i = card.id.replace('smr_', '');
-    const sel = $('smn_' + i);
-    if (!sel.value) return;
+    const nama = PART_MASUK[i];
+    if (!nama) return;
     const qty = $('smq_' + i).value.trim();
     if (qty === '' || Number(qty) <= 0) { qtyKosong = true; return; }
-    const opt = sel.options[sel.selectedIndex];
     items.push({
-      nama: opt.getAttribute('data-nama') || sel.value,
+      nama: nama,
       qty: qty,
       keterangan: $('smk_' + i).value.trim()
     });
@@ -666,16 +765,8 @@ async function simpanMasuk() {
       '\n' + items.map((i, n) => (n + 1) + '. ' + i.nama + ' | Qty ' + i.qty +
         (i.keterangan ? ' | ' + i.keterangan : '')).join('\n') +
       '\nJumlah item: ' + r.jumlah);
+    PART_MASUK = {};
   } catch (e) { galat('sm_box', e); }
-}
-
-function kosongMasuk() {
-  ['sm_sj', 'sm_po', 'sm_pol', 'sm_drv', 'sm_sup'].forEach(id => $(id).value = '');
-  $('sm_tgl').value = hariIni();
-  $('sm_items').innerHTML = '';
-  SM_N = 0;
-  tambahBarisMasuk();
-  $('sm_box').innerHTML = '';
 }
 
 /* ====== LAP. STOK ====== */
