@@ -19,6 +19,7 @@
   .tab{display:none}.tab.on{display:block}
   .card{background:#fff;border-radius:12px;padding:12px;margin:8px 0;box-shadow:0 1px 3px #0002}
   .bad{color:#B91C1C;font-weight:bold}
+  .ok{color:#157F3C;font-weight:bold}
   input,select,textarea{width:100%;box-sizing:border-box;padding:10px;margin:4px 0 10px;font-size:15px;border:1px solid #ccc;border-radius:8px}
   label{font-size:12px;color:#5B6472;font-weight:bold;text-transform:uppercase}
   .btn{display:block;width:100%;padding:12px;margin-top:8px;border:0;border-radius:8px;background:#1D4E89;color:#fff;font-size:15px;font-weight:bold}
@@ -178,10 +179,10 @@ let MENU_USER = [];
 
 let CHECK = [], MESIN_LIST = [], MASTER_PART = [], PILIH = '', scanner = null;
 let PART_PILIH = {};
+let PART_MASUK = {};
 const WOMAP = {};
 const SELESAI_TEKS = {};
 let SM_N = 0;
-let PART_MASUK = {};
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c =>
   ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
@@ -452,10 +453,9 @@ async function buatPM(idMesin) {
   } catch (e) { galat('pm_box', e); }
 }
 
-/* ====== SPAREPART: KOTAK CARI (dipakai di WO) ====== */
+/* ====== SPAREPART: KOTAK CARI (dipakai di WO dan Sparepart Masuk) ====== */
 
-// Satu kotak cari: ketik untuk memfilter daftar master, klik hasil untuk memilih
-function kotakCariPart(prefix, onPilih) {
+function kotakCariPart(prefix) {
   return '<div class="sp-cari">' +
     '<input id="' + prefix + '_cari" placeholder="Ketik nama sparepart..." autocomplete="off" ' +
     'oninput="filterPart(\'' + prefix + '\')" onfocus="filterPart(\'' + prefix + '\')">' +
@@ -463,13 +463,16 @@ function kotakCariPart(prefix, onPilih) {
     '</div>';
 }
 
+function normCari(s) { return String(s || '').toLowerCase().replace(/\s+/g, ' ').trim(); }
+
 function filterPart(prefix) {
   const q = normCari($(prefix + '_cari').value);
   const box = $(prefix + '_hasil');
   const hasil = MASTER_PART.filter(p => !q || normCari(p.nama).indexOf(q) >= 0).slice(0, 50);
   box.innerHTML = hasil.length
     ? hasil.map(p => '<div data-kode="' + esc(p.kode) + '" data-nama="' + esc(p.nama) +
-        '" data-satuan="' + esc(p.satuan) + '">' + esc(p.nama) + (p.satuan ? ' <span style="color:#5B6472">(' + esc(p.satuan) + ')</span>' : '') + '</div>').join('')
+        '" data-satuan="' + esc(p.satuan) + '">' + esc(p.nama) +
+        (p.satuan ? ' <span style="color:#5B6472">(' + esc(p.satuan) + ')</span>' : '') + '</div>').join('')
     : '<div class="kosong">Tidak ada. Tambah lewat menu WO → "+ Tambah nama sparepart baru".</div>';
   box.style.display = 'block';
   box.querySelectorAll('div[data-nama]').forEach(el => {
@@ -487,21 +490,13 @@ function filterPart(prefix) {
   });
 }
 
-function normCari(s) { return String(s || '').toLowerCase().replace(/\s+/g, ' ').trim(); }
-
-function tutupHasilCari(prefix) {
-  const box = $(prefix + '_hasil');
-  if (box) box.style.display = 'none';
-}
-
-// Dipanggil saat sparepart dipilih dari hasil cari di form WO
+// Dipanggil saat sparepart dipilih dari hasil cari di form WO (prefix: "pc_<idWO>_<index>")
 function pilihPartCari(prefix, kode, nama, satuan) {
-  // prefix format: "pc_<idWO>_<index>"
   const parts = prefix.split('_');
   const id = parts[1];
   const i = parts[2];
   $(prefix + '_cari').value = nama;
-  tutupHasilCari(prefix);
+  $(prefix + '_hasil').style.display = 'none';
   PART_PILIH[id] = PART_PILIH[id] || [];
   PART_PILIH[id][i] = { kode: kode, nama: nama };
   $('ps_' + id + '_' + i).value = satuan || '';
@@ -596,7 +591,7 @@ async function loadWO() {
   await loadMasterPart();
   WO_ALL = await api('woListPart');
   WO_SHOW = WO_PER_HALAMAN;
-  $('wo_list').insertAdjacentHTML('beforeend', '<div id="wo_cards"></div><div id="wo_footer"></div>');
+  $('wo_list').innerHTML = '<div id="wo_cards"></div><div id="wo_footer"></div>';
   if (!WO_ALL.length) { $('wo_cards').innerHTML = '<div class="card">Belum ada WO.</div>'; return; }
   $('wo_cards').innerHTML = WO_ALL.slice(0, WO_SHOW).map(cardWO).join('');
   tampilFooterWO();
@@ -640,8 +635,9 @@ async function simpanWO(id) {
   } catch (e) { galat('box_' + id, e); }
 }
 
+const SELESAI_TEKS_MAP = SELESAI_TEKS;
 function tampilSelesai(id, teks) {
-  SELESAI_TEKS[id] = teks;
+  SELESAI_TEKS_MAP[id] = teks;
   const card = $('card_' + id);
   if (!card) return;
   card.innerHTML =
@@ -709,24 +705,21 @@ async function initMasuk() {
 
 function tambahBarisMasuk() {
   const i = SM_N++;
+  const prefix = 'sm_' + i;
   $('sm_items').insertAdjacentHTML('beforeend',
     '<div class="card" id="smr_' + i + '">' +
-    '<label>Nama barang</label><select id="smn_' + i + '">' + opsiPart() + '</select>' +
+    '<label>Nama barang (ketik untuk cari)</label>' +
+    kotakCariPart(prefix) +
     '<label>Quantity</label><input id="smq_' + i + '" type="number" min="0" step="any">' +
     '<label>Keterangan</label><input id="smk_' + i + '" placeholder="Keterangan (opsional)">' +
     '<button class="btn o" onclick="hapusBarisMasuk(' + i + ')">Hapus baris</button>' +
     '</div>');
 }
 
-function opsiPart() {
-  return '<option value="">- pilih sparepart -</option>' +
-    MASTER_PART.map(p => '<option value="' + esc(p.kode) + '" data-nama="' + esc(p.nama) +
-      '" data-satuan="' + esc(p.satuan) + '">' + esc(p.nama) + '</option>').join('');
-}
-
 function hapusBarisMasuk(i) {
   const el = $('smr_' + i);
   if (el) el.remove();
+  delete PART_MASUK[i];
 }
 
 async function simpanMasuk() {
@@ -743,11 +736,7 @@ async function simpanMasuk() {
     if (!nama) return;
     const qty = $('smq_' + i).value.trim();
     if (qty === '' || Number(qty) <= 0) { qtyKosong = true; return; }
-    items.push({
-      nama: nama,
-      qty: qty,
-      keterangan: $('smk_' + i).value.trim()
-    });
+    items.push({ nama: nama, qty: qty, keterangan: $('smk_' + i).value.trim() });
   });
   if (qtyKosong) { alert('Quantity wajib diisi (lebih dari 0) untuk setiap barang'); return; }
   if (!items.length) { alert('Pilih minimal satu barang'); return; }
@@ -762,11 +751,21 @@ async function simpanMasuk() {
     hasil('sm_box', '📦 SPAREPART MASUK\nTanggal: ' + d.tanggal + '\nSurat jalan: ' + d.surat_jalan +
       '\nNo PO: ' + (d.no_po || '-') + '\nSupplier: ' + d.supplier +
       '\nNo polisi: ' + (d.no_polisi || '-') + '\nDriver: ' + (d.driver || '-') +
-      '\n' + items.map((i, n) => (n + 1) + '. ' + i.nama + ' | Qty ' + i.qty +
-        (i.keterangan ? ' | ' + i.keterangan : '')).join('\n') +
+      '\n' + items.map((it, n) => (n + 1) + '. ' + it.nama + ' | Qty ' + it.qty +
+        (it.keterangan ? ' | ' + it.keterangan : '')).join('\n') +
       '\nJumlah item: ' + r.jumlah);
     PART_MASUK = {};
   } catch (e) { galat('sm_box', e); }
+}
+
+function kosongMasuk() {
+  ['sm_sj', 'sm_po', 'sm_pol', 'sm_drv', 'sm_sup'].forEach(id => $(id).value = '');
+  $('sm_tgl').value = hariIni();
+  $('sm_items').innerHTML = '';
+  SM_N = 0;
+  PART_MASUK = {};
+  tambahBarisMasuk();
+  $('sm_box').innerHTML = '';
 }
 
 /* ====== LAP. STOK ====== */
