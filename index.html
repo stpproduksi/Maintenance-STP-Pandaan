@@ -42,6 +42,8 @@
   #login h2{font-size:18px;margin:0 0 16px;color:#1D4E89}
   #login input{max-width:260px;text-align:center;font-size:22px;letter-spacing:6px}
   #login .btn{max-width:260px;width:100%}
+  .fbtn{width:auto;margin-top:0;padding:8px 12px;border:1px solid #1D4E89;border-radius:8px;background:#1D4E89;color:#fff;font-size:14px;font-weight:bold;opacity:.75;cursor:pointer}
+  .fbtn.on{background:#F59E0B;color:#14181F;opacity:1;box-shadow:0 2px 6px #0004;border-color:#F59E0B}
 </style>
 </head>
 <body>
@@ -168,6 +170,13 @@
   <div class="card">
     <b>Laporan stok per <span id="ls_tgl"></span></b>
     <button class="btn o" onclick="initLapStok()">Refresh</button>
+    <input id="ls_cari" placeholder="Cari nama sparepart..." autocomplete="off" oninput="renderLapStok()">
+    <div style="display:flex;gap:6px;margin-top:4px;flex-wrap:wrap">
+      <button id="lsf_semua" class="fbtn on" onclick="setFilterStok('semua')">Semua</button>
+      <button id="lsf_minim" class="fbtn" onclick="setFilterStok('minim')">Minim (≤ 5)</button>
+      <button id="lsf_habis" class="fbtn" onclick="setFilterStok('habis')">Habis (0)</button>
+    </div>
+    <div id="ls_ringkas" style="font-size:13px;color:#5B6472;margin-top:8px"></div>
   </div>
   <div id="ls_box"></div>
 </section>
@@ -622,26 +631,45 @@ async function simpanWO(id) {
   };
   try {
     const r = await api('updateWO', { id: id }, d);
-    let teks = '🔧 UPDATE WO\nWO: ' + id + '\nMesin: ' + (w.id_mesin || '-') +
-      '\nStatus: ' + r.statusLama + ' → ' + d.status + '\nTeknisi: ' + (d.teknisi || '-');
-    if (d.penyebab) teks += '\nPenyebab: ' + d.penyebab;
-    if (d.tindakan) teks += '\nTindakan: ' + d.tindakan;
-    if (d.spare_part) teks += '\nSpare part: ' + d.spare_part;
     if (d.status === 'Selesai') {
+      const sekarang = new Date();
+      const z = n => String(n).padStart(2, '0');
+      const jamSelesai = z(sekarang.getHours()) + ':' + z(sekarang.getMinutes());
+      const tglSelesai = z(sekarang.getDate()) + '-' + z(sekarang.getMonth() + 1) + '-' + sekarang.getFullYear();
+      const teks = '*' + id + '* (Corrective)\n' +
+        'Mesin ' + (w.id_mesin || '-') + ' · urgensi ' + (w.urgensi || '-') + '\n' +
+        'Gejala: ' + (w.gejala || '-') + '\n' +
+        'Mesin berhenti: ' + (w.mesin_berhenti || '-') + '\n' +
+        '----------------------\n' +
+        'Dibuat: ' + tglJam(w.tanggal_buat) + '\n' +
+        'Mulai: ' + tglJam(w.waktu_mulai) + '\n' +
+        'Selesai: ' + tglSelesai + ' ' + jamSelesai + '\n' +
+        'Sparepart terpakai: ' + (w.sparepart && w.sparepart.length ? w.sparepart.length + ' jenis' : '0') + '\n' +
+        '----------------------\n' +
+        'Teknisi: ' + (d.teknisi || '-') + '\n' +
+        'Penyebab: ' + (d.penyebab || '-') + '\n' +
+        'Tindakan: ' + (d.tindakan || '-') + '\n' +
+        'Spare part: ' + (d.spare_part || '-') + '\n' +
+        'Durasi: ' + (r.durasi || '-') + ' menit';
       tampilSelesai(id, teks);
     } else {
+      let teks = '🔧 UPDATE WO\nWO: ' + id + '\nMesin: ' + (w.id_mesin || '-') +
+        '\nStatus: ' + r.statusLama + ' → ' + d.status + '\nTeknisi: ' + (d.teknisi || '-');
+      if (d.penyebab) teks += '\nPenyebab: ' + d.penyebab;
+      if (d.tindakan) teks += '\nTindakan: ' + d.tindakan;
+      if (d.spare_part) teks += '\nSpare part: ' + d.spare_part;
       hasil('box_' + id, teks);
     }
   } catch (e) { galat('box_' + id, e); }
 }
 
-const SELESAI_TEKS_MAP = SELESAI_TEKS;
 function tampilSelesai(id, teks) {
-  SELESAI_TEKS_MAP[id] = teks;
+  SELESAI_TEKS[id] = teks;
   const card = $('card_' + id);
   if (!card) return;
   card.innerHTML =
     '<div style="font-weight:bold;margin-bottom:8px">✅ WO ' + esc(id) + ' selesai, tersimpan.</div>' +
+    '<pre>' + esc(teks) + '</pre>' +
     '<button class="btn wa-btn" onclick="kirimSelesai(\'' + id + '\')">Share WA</button>';
 }
 
@@ -770,19 +798,53 @@ function kosongMasuk() {
 
 /* ====== LAP. STOK ====== */
 
+const LS_MINIM = 5;
+let LS_DATA = [], LS_FILTER = 'semua';
+
 async function initLapStok() {
   const p = hariIni().split('-');
   $('ls_tgl').textContent = p[2] + '-' + p[1] + '-' + p[0];
-  const list = await api('lapStok');
-  if (!list.length) {
-    $('ls_box').innerHTML = '<div class="card">Tidak ada sparepart yang masih ada stok.</div>';
+  LS_DATA = await api('lapStok');
+  renderLapStok();
+}
+
+function setFilterStok(f) {
+  LS_FILTER = f;
+  renderLapStok();
+}function setFilterStok(f) {
+  LS_FILTER = f;
+  ['semua', 'minim', 'habis'].forEach(k => {
+    $('lsf_' + k).classList.toggle('on', k === f);
+  });
+  renderLapStok();
+}
+
+function renderLapStok() {
+  const q = normCari($('ls_cari').value);
+  const semua = LS_DATA.length;
+  const habis = LS_DATA.filter(x => x.saldo <= 0).length;
+  const minim = LS_DATA.filter(x => x.saldo > 0 && x.saldo <= LS_MINIM).length;
+  $('ls_ringkas').textContent = 'Total ' + semua + ' barang · minim ' + minim + ' · habis ' + habis;
+
+  const hasil = LS_DATA.filter(x => {
+    if (LS_FILTER === 'habis' && x.saldo > 0) return false;
+    if (LS_FILTER === 'minim' && !(x.saldo > 0 && x.saldo <= LS_MINIM)) return false;
+    if (q && normCari(x.nama).indexOf(q) < 0) return false;
+    return true;
+  });
+
+  if (!hasil.length) {
+    $('ls_box').innerHTML = '<div class="card">Tidak ada data yang cocok.</div>';
     return;
   }
   $('ls_box').innerHTML = '<div class="card"><table style="width:100%;border-collapse:collapse;font-size:15px">' +
     '<tr style="text-align:left;border-bottom:2px solid #ddd"><th style="padding:6px">Nama sparepart</th>' +
     '<th style="padding:6px;text-align:right">Saldo akhir</th></tr>' +
-    list.map(x => '<tr style="border-bottom:1px solid #eee"><td style="padding:6px">' + esc(x.nama) +
-      '</td><td style="padding:6px;text-align:right"><b>' + esc(x.saldo) + '</b></td></tr>').join('') +
+    hasil.map(x => {
+      const warna = x.saldo <= 0 ? 'color:#B91C1C;' : (x.saldo <= LS_MINIM ? 'color:#B45309;' : '');
+      return '<tr style="border-bottom:1px solid #eee"><td style="padding:6px">' + esc(x.nama) +
+        '</td><td style="padding:6px;text-align:right;' + warna + '"><b>' + esc(x.saldo) + '</b></td></tr>';
+    }).join('') +
     '</table></div>';
 }
 
